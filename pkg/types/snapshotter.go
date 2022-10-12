@@ -39,6 +39,9 @@ const (
 
 	// DeltaSnapshotIntervalThreshold is interval between delta snapshot
 	DeltaSnapshotIntervalThreshold = time.Second
+
+	// DefaultPort is port used by HTTP server to serve /metrics endpoint
+	DefaultPort = 8080
 )
 
 // SnapshotterConfig holds the snapshotter config.
@@ -50,6 +53,7 @@ type SnapshotterConfig struct {
 	GarbageCollectionPeriod      wrappers.Duration `json:"garbageCollectionPeriod,omitempty"`
 	MaxBackups                   uint              `json:"maxBackups,omitempty"`
 	DeltaSnapshotRetentionPeriod wrappers.Duration `json:"deltaSnapshotRetentionPeriod,omitempty"`
+	Port                         uint              `json:"Port,omitempty"`
 }
 
 // AddFlags adds the flags to flagset.
@@ -61,6 +65,7 @@ func (c *SnapshotterConfig) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.GarbageCollectionPolicy, "garbage-collection-policy", c.GarbageCollectionPolicy, "Policy for garbage collecting old backups")
 	fs.UintVarP(&c.MaxBackups, "max-backups", "m", c.MaxBackups, "maximum number of previous backups to keep")
 	fs.DurationVar(&c.DeltaSnapshotRetentionPeriod.Duration, "delta-snapshot-retention-period", c.DeltaSnapshotRetentionPeriod.Duration, "Defines the retention period for older delta snapshots, excluding the latest snapshot set which is always retained for data safety.")
+	fs.UintVar(&c.Port, "port", c.Port, "port used by HTTP server to serve /metrics endpoint")
 }
 
 // Validate validates the config.
@@ -87,6 +92,9 @@ func (c *SnapshotterConfig) Validate() error {
 		c.DeltaSnapshotMemoryLimit = DefaultDeltaSnapMemoryLimit
 	} else if c.DeltaSnapshotMemoryLimit > math.MaxInt {
 		return fmt.Errorf("delta snapshot memory limit %d bytes is greater than %d bytes", c.DeltaSnapshotMemoryLimit, math.MaxInt)
+	}
+	if c.Port <= 1024 || c.Port > 49151 {
+		return fmt.Errorf("invalid port %d for exposing HTTP /metrics endpoint, please use user ports between 1024 and 49151", c.Port)
 	}
 	return nil
 }

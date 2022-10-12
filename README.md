@@ -1,4 +1,5 @@
 # Etcd-Backup-Restore
+
 [![REUSE status](https://api.reuse.software/badge/github.com/gardener/etcd-backup-restore)](https://api.reuse.software/info/github.com/gardener/etcd-backup-restore)
 [![Go Report Card](https://goreportcard.com/badge/github.com/gardener/etcd-backup-restore)](https://goreportcard.com/report/github.com/gardener/etcd-backup-restore)
 [![GoDoc](https://godoc.org/github.com/gardener/etcd-backup-restore?status.svg)](https://godoc.org/github.com/gardener/etcd-backup-restore)
@@ -14,6 +15,15 @@ etcd-backup-restore currently provides the following capabilities (the list is n
   - **Automated maintenance**: Auto runs etcd's database [maintenance](https://etcd.io/docs/v3.5/op-guide/maintenance/) operations such as defragmentation on a configured schedule.
   - **Secondary backups**: In addition to primary backup storage, it uploads backups to a secondary object store, if configured, for higher backup resilience.
   - **Metrics**: Exposes metrics to monitor the health and status of etcd-backup-restore operations.
+
+## Warning about this fork
+
+This fork existence is due to the project [reluctance](https://github.com/gardener/etcd-backup-restore/issues/544) to add metrics to the snapshotter endpoint.
+Adding this feature meant breaking the server endpoint as the interop between two subcommands is messy.
+
+/!\ Use this fork at your own risk /!\
+
+[![CI Build status](https://concourse.ci.gardener.cloud/api/v1/teams/gardener/pipelines/etcd-backup-restore-master/jobs/master-head-update-job/badge)](https://concourse.ci.gardener.cloud/teams/gardener/pipelines/etcd-backup-restore-master/jobs/master-head-update-job)
 
 ## Getting Started
 

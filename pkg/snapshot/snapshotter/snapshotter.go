@@ -11,11 +11,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/gardener/etcd-backup-restore/pkg/compressor"
 	"github.com/gardener/etcd-backup-restore/pkg/errors"
@@ -67,6 +70,7 @@ func NewSnapshotterConfig() *brtypes.SnapshotterConfig {
 		GarbageCollectionPeriod:  wrappers.Duration{Duration: brtypes.DefaultGarbageCollectionPeriod},
 		GarbageCollectionPolicy:  brtypes.GarbageCollectionPolicyExponential,
 		MaxBackups:               brtypes.DefaultMaxBackups,
+		Port:                     brtypes.DefaultPort,
 	}
 }
 
@@ -100,6 +104,7 @@ type Snapshotter struct {
 	lastEventRevision            int64
 	SnapshotterStateActive       bool
 	PrevFullSnapshotSucceeded    bool
+	server                       *http.Server
 }
 
 // NewSnapshotter returns the snapshotter object.
@@ -139,6 +144,14 @@ func NewSnapshotter(logger *logrus.Entry, config *brtypes.SnapshotterConfig, sto
 		}
 	}
 
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.Handler())
+
+	s := http.Server{
+		Addr:    fmt.Sprintf(":%d", config.Port),
+		Handler: mux,
+	}
+
 	return &Snapshotter{
 		logger:                    logger.WithField("actor", "snapshotter"),
 		store:                     store,
@@ -160,6 +173,7 @@ func NewSnapshotter(logger *logrus.Entry, config *brtypes.SnapshotterConfig, sto
 		K8sClientset:              clientSet,
 		snapstoreConfig:           storeConfig,
 		PrevFullSnapshotSucceeded: true,
+		server:                    &s,
 	}, nil
 }
 
@@ -169,6 +183,15 @@ func NewSnapshotter(logger *logrus.Entry, config *brtypes.SnapshotterConfig, sto
 func (ssr *Snapshotter) Run(stopCh <-chan struct{}, startWithFullSnapshot bool) error {
 	fullSnapshotLeaseStopCh := make(chan struct{})
 	defer ssr.stop(fullSnapshotLeaseStopCh)
+
+	go func() {
+		ssr.logger.Infof("Starting HTTP server at addr: %s", ssr.server.Addr)
+		err := ssr.server.ListenAndServe()
+		if err != nil && err != http.ErrServerClosed {
+			ssr.logger.Fatalf("Failed to start http server: %v", err)
+		}
+	}()
+
 	if startWithFullSnapshot {
 		ssr.fullSnapshotTimer = time.NewTimer(0)
 	} else {
@@ -246,6 +269,7 @@ func (ssr *Snapshotter) stop(fullSnapshotLeaseStopCh chan struct{}) {
 		fullSnapshotLeaseStopCh <- emptyStruct
 	}
 	ssr.closeEtcdClient()
+	ssr.server.Close()
 }
 
 // SetSnapshotterInactive set the snapshotter state to Inactive.
