@@ -480,26 +480,21 @@ func applyEventsAndVerify(clientKV client.KVCloser, events []brtypes.Event, snap
 func (r *Restorer) applyFirstDeltaSnapshot(clientKV client.KVCloser, snap *brtypes.Snapshot) error {
 	r.logger.Infof("Applying first delta snapshot %s", path.Join(snap.SnapDir, snap.SnapName))
 
-	rc, err := r.store.Fetch(*snap)
-	if err != nil {
-		return fmt.Errorf("failed to fetch delta snapshot %s from store : %v", snap.SnapName, err)
-	}
-
-	eventsData, err := r.readSnapshotContentsFromReadCloser(rc, snap)
-	if err != nil {
-		return fmt.Errorf("failed to read events data from delta snapshot %s : %v", snap.SnapName, err)
-	}
-
-	var events []brtypes.Event
-	if err = json.Unmarshal(eventsData, &events); err != nil {
-		return fmt.Errorf("failed to unmarshal events data from delta snapshot %s : %v", snap.SnapName, err)
-	}
-
 	// Note: Since revision in full snapshot file name might be lower than actual revision stored in snapshot.
 	// This is because of issue referred below. So, as per workaround used in our logic of taking delta snapshot,
 	// the latest revision from full snapshot may overlap with first few revision on first delta snapshot
 	// Hence, we have to additionally take care of that.
 	// Refer: https://github.com/coreos/etcd/issues/9037
+	//
+	// This baseline must be captured *before* fetching the delta snapshot's
+	// contents below, not after. Fetching can be slow (e.g. a large delta over
+	// a remote object store), and during that time the embedded etcd server can
+	// legitimately advance its own revision counter for reasons unrelated to
+	// delta replay - e.g. its lessor expiring/revoking leases that were part of
+	// the restored full snapshot (leases nobody is left to renew). If the
+	// baseline were captured after such a fetch, those incidental revisions
+	// would be mistaken for delta events already covered by the full snapshot,
+	// causing real, not-yet-applied events to be silently skipped.
 	ctx, cancel := context.WithTimeout(context.TODO(), etcdConnectionTimeout)
 	defer cancel()
 	resp, err := clientKV.Get(ctx, "", clientv3.WithLastRev()...)
@@ -515,6 +510,21 @@ func (r *Restorer) applyFirstDeltaSnapshot(clientKV client.KVCloser, snap *brtyp
 		r.logger.Infof("First delta snapshot %s found to be completely overlap with full snapshot with db revisions: %d", path.Join(snap.SnapDir, snap.SnapName), lastRevision)
 		r.logger.Info("Skipping this delta snapshot...")
 		return nil
+	}
+
+	rc, err := r.store.Fetch(*snap)
+	if err != nil {
+		return fmt.Errorf("failed to fetch delta snapshot %s from store : %v", snap.SnapName, err)
+	}
+
+	eventsData, err := r.readSnapshotContentsFromReadCloser(rc, snap)
+	if err != nil {
+		return fmt.Errorf("failed to read events data from delta snapshot %s : %v", snap.SnapName, err)
+	}
+
+	var events []brtypes.Event
+	if err = json.Unmarshal(eventsData, &events); err != nil {
+		return fmt.Errorf("failed to unmarshal events data from delta snapshot %s : %v", snap.SnapName, err)
 	}
 
 	var newRevisionIndex int
@@ -587,8 +597,12 @@ func verifySnapshotRevision(clientKV client.KVCloser, snap *brtypes.Snapshot) er
 		return fmt.Errorf("failed to connect to etcd KV client: %v", err)
 	}
 	etcdRevision := getResponse.Header.GetRevision()
-	if snap.LastRevision != etcdRevision {
-		return fmt.Errorf("mismatched event revision while applying delta snapshot, expected %d but applied %d ", snap.LastRevision, etcdRevision)
+	// The embedded etcd server's revision can legitimately run ahead of
+	// snap.LastRevision - e.g. its lessor expiring leases restored from the
+	// full snapshot consumes revisions unrelated to delta replay. Only treat it
+	// as a real problem if we're behind, i.e. some event was not applied.
+	if etcdRevision < snap.LastRevision {
+		return fmt.Errorf("mismatched event revision while applying delta snapshot, expected at least %d but applied %d ", snap.LastRevision, etcdRevision)
 	}
 	return nil
 }
